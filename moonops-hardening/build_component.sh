@@ -45,7 +45,11 @@ echo "== 2) 注入 start 段（moonbit-preinit）=="
 [ -f "$PREINIT" ] || { echo "FAIL: 找不到 $PREINIT"; exit 2; }
 python3 "$PREINIT" "$CORE"
 echo "-- 核对 --"
-wasm-tools print "$CORE" | grep -m1 '^  (start' || { echo "FAIL: 注入后仍无 start 段"; exit 3; }
+# 注意：这里必须先把 print 落到文件再 grep。
+# 「wasm-tools print | grep -m1」在 set -o pipefail 下会因 grep 提前退出、
+# 上游收到 SIGPIPE（141）而被判成失败——E47 的构建档第一次就是被这个假阴拦住的。
+wasm-tools print "$CORE" > "$OUT/core.print.wat" 2>/dev/null || true
+grep -m1 '^  (start' "$OUT/core.print.wat" || { echo "FAIL: 注入后仍无 start 段"; exit 3; }
 
 echo "== 3) component embed（world=$WORLD）=="
 wasm-tools component embed "$WIT" "$CORE" --world "$WORLD" --encoding utf16 -o "$OUT/embed.wasm" 2>&1 | tail -2
