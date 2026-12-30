@@ -9,8 +9,20 @@
 #   A2 component get 的 agentTypes >= 1
 #   A3 agent invoke 返回值是整数，且第二次比第一次大 1
 set -uo pipefail
-export PATH=/root/.moon/bin:/opt/node24/bin:/opt/wasm-tools:/usr/local/bin:/usr/bin:/bin
-G=/opt/golem/golem-x86_64-unknown-linux-gnu
+# 同 build_component.sh：PATH 不再整体覆盖，改为按需追加（可用 MOONOPS_PATH 接管）
+for _d in "$HOME/.moon/bin" /root/.moon/bin /opt/node24/bin /opt/wasm-tools "$HOME/bin"; do
+  [ -d "$_d" ] || continue
+  case ":$PATH:" in *":$_d:"*) ;; *) PATH="$PATH:$_d" ;; esac
+done
+export PATH="${MOONOPS_PATH:-$PATH}"
+# golem CLI：默认沿用 E2 起就用的那个落点，允许 GOLEM_BIN 顶掉
+if [ -z "${GOLEM_BIN:-}" ]; then
+  for _g in /opt/golem/golem-x86_64-unknown-linux-gnu "$(command -v golem || true)"; do
+    [ -n "$_g" ] && [ -x "$_g" ] && { GOLEM_BIN="$_g"; break; }
+  done
+fi
+G="${GOLEM_BIN:-/opt/golem/golem-x86_64-unknown-linux-gnu}"
+[ -x "$G" ] || { echo "FAIL: 找不到 golem CLI（可用 GOLEM_BIN 指定）: $G"; exit 2; }
 
 APP="${1:?用法: verify_live.sh <app 目录> <component 名> [agent 表达式] [方法]}"
 COMP="${2:?缺少 component 名}"

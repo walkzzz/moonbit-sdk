@@ -13,14 +13,33 @@
 #   → wasm-tools component new --adapt wasi_snapshot_preview1=<reactor adapter>
 #   → wasm-tools validate --features all
 set -uo pipefail
-export PATH=/root/.moon/bin:/opt/node24/bin:/opt/wasm-tools:/usr/local/bin:/usr/bin:/bin
+# PATH：v3.0 原本直接 `export PATH=<固定串>`，等于把这库钉死在某台机器上（CI 里 moon 在
+# ~/.moon/bin、wasm-tools 在 ~/bin，一律找不到）。改成「按需追加」+ 允许 MOONOPS_PATH 完全接管。
+for _d in "$HOME/.moon/bin" /root/.moon/bin /opt/node24/bin /opt/wasm-tools "$HOME/bin"; do
+  [ -d "$_d" ] || continue
+  case ":$PATH:" in *":$_d:"*) ;; *) PATH="$PATH:$_d" ;; esac
+done
+export PATH="${MOONOPS_PATH:-$PATH}"
 
 PROJ="${1:?用法: build_component.sh <项目目录> [world] [core.wasm] [outdir]}"
 WORLD="${2:-agent-guest}"
 CORE_REL="${3:-}"
-OUT="${4:-/opt/golem/e46out}"
-ADAPTER="/opt/wasi/wasi_snapshot_preview1.reactor.wasm"
-PREINIT="$(dirname "$(readlink -f "$0")")/../tools/moonbit-preinit/moonbit_preinit.py"
+OUT="${4:-${TMPDIR:-/tmp}/moonops-out}"
+# 三处路径都允许用环境变量顶掉，且给出多候选探测（不同布局下都能跑起来）
+_pick() {  # _pick <环境变量名> <候选...>
+  local _v="${!1:-}"; shift
+  [ -n "$_v" ] && { echo "$_v"; return; }
+  for _c in "$@"; do [ -f "$_c" ] && { readlink -f "$_c"; return; }; done
+  echo ""
+}
+_LIBDIR="$(dirname "$(readlink -f "$0")")"
+ADAPTER="$(_pick MOONOPS_WASI_ADAPTER \
+  /opt/wasi/wasi_snapshot_preview1.reactor.wasm \
+  "$_LIBDIR/wasi/wasi_snapshot_preview1.reactor.wasm")"
+PREINIT="$(_pick MOONOPS_PREINIT \
+  "$_LIBDIR/../tools/moonbit-preinit/moonbit_preinit.py" \
+  "$_LIBDIR/moonbit_preinit.py" \
+  "$_LIBDIR/../moonbit-preinit/moonbit_preinit.py")"
 
 PROJ="${PROJ%/}"
 mkdir -p "$OUT"
@@ -56,6 +75,8 @@ wasm-tools component embed "$WIT" "$CORE" --world "$WORLD" --encoding utf16 -o "
 EMBED_RC=${PIPESTATUS[0]}
 
 echo "== 4) component new（reactor 适配）=="
+[ -f "$ADAPTER" ] || { echo "FAIL: 找不到 reactor 适配器（可用 MOONOPS_WASI_ADAPTER 指定）: ${ADAPTER:-<空>}"; exit 2; }
+echo "adapter = $ADAPTER"
 wasm-tools component new "$OUT/embed.wasm" \
   --adapt "wasi_snapshot_preview1=$ADAPTER" -o "$OUT/component.wasm" 2>&1 | tail -3
 NEW_RC=${PIPESTATUS[0]}
